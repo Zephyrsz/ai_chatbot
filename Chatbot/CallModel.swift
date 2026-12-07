@@ -68,6 +68,8 @@ final class CallModel: ObservableObject {
     private var replacing = false
     private var callID = UUID()
     private var userID: String?
+    private var userItemIDs: [String: String] = [:]
+    private var microphoneLeadIn = Data()
     private var assistantID: String?
     private var serial = 0
     private var activeProvider = Provider.doubao
@@ -221,6 +223,8 @@ final class CallModel: ObservableObject {
         listening = false
         replacing = false
         userID = nil
+        userItemIDs.removeAll()
+        microphoneLeadIn.removeAll()
         assistantID = nil
         sessionID = ""
         serial = 0
@@ -330,6 +334,11 @@ final class CallModel: ObservableObject {
                 self.micLevel = level
                 if self.listening, let userID = self.userID {
                     self.updateTurn(.user, userID) { $0.pcm.append(data) }
+                } else {
+                    self.microphoneLeadIn.append(data)
+                    // Server speech detection can arrive after the first syllable.
+                    let excess = self.microphoneLeadIn.count - 16_000
+                    if excess > 0 { self.microphoneLeadIn.removeFirst(excess) }
                 }
             }
         }
@@ -411,7 +420,13 @@ final class CallModel: ObservableObject {
         case "session.closed":
             finish()
         case "input_audio_buffer.speech_started", "conversation.item.input_audio_transcription.started":
-            if !listening { userID = item ?? UUID().uuidString }
+            if !listening {
+                let key = item ?? UUID().uuidString
+                userID = key
+                updateTurn(.user, key) { $0.pcm.append(microphoneLeadIn) }
+                microphoneLeadIn.removeAll(keepingCapacity: true)
+            }
+            if let item, let userID { userItemIDs[item] = userID }
             listening = true
             assistantID = nil
             audio.flush()
@@ -419,17 +434,20 @@ final class CallModel: ObservableObject {
         case "input_audio_buffer.speech_stopped":
             listening = false
         case "conversation.item.input_audio_transcription.delta", "conversation.item.input_audio_transcription.completed":
-            let key = userID ?? item ?? UUID().uuidString
-            userID = key
+            let key = item.flatMap { userItemIDs[$0] } ?? userID ?? item ?? UUID().uuidString
+            if let item { userItemIDs[item] = key }
             let done = type.hasSuffix(".completed")
             updateTurn(.user, key) {
                 if !transcript.isEmpty { $0.text = transcript } else { $0.text += delta }
                 $0.pending = !done
             }
-            if done { listening = false; userID = nil }
+            if done, userID == key { listening = false; userID = nil }
         case "conversation.item.input_audio_transcription.failed":
-            listening = false
-            userID = nil
+            let key = item.flatMap { userItemIDs[$0] } ?? userID
+            if let key {
+                updateTurn(.user, key) { $0.pending = false }
+            }
+            if userID == key { listening = false; userID = nil }
             updateTurn(.note, UUID().uuidString) {
                 $0.text = (event["error"] as? [String: Any])?["message"] as? String ?? "Transcription failed."
                 $0.pending = false

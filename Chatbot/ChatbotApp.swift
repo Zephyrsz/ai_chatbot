@@ -87,7 +87,7 @@ struct CallScreen: View {
                     .onPreferenceChange(TranscriptEnd.self) { end in
                         followsTranscript = end <= viewport.size.height + 110
                     }
-                    .onChange(of: call.turns.last?.text) {
+                    .onChange(of: call.turns.last.map { $0.id + $0.text }) {
                         if call.phase == .live, followsTranscript {
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                                 reader.scrollTo("transcript-end", anchor: .bottom)
@@ -172,49 +172,104 @@ struct CallScreen: View {
     }
 
     private var transcript: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(t("对话记录", "Conversation"))
+                Text(t("通话历史", "Call history"))
                     .font(.title3.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !call.turns.isEmpty {
                     Button { clearConfirmation = true } label: {
-                        Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                        Image(systemName: "trash")
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel(t("清空记录", "Clear history"))
                 }
             }
+            .frame(minHeight: 48)
+            Divider()
             if call.turns.isEmpty {
-                Divider()
-                Label(t("通话开始后，转写会显示在这里。", "Transcripts appear here during a call."),
+                Label(t("通话中的语音和转写会显示在这里。", "Audio and transcripts appear here during a call."),
                       systemImage: "text.bubble")
                     .font(.subheadline)
                     .foregroundStyle(muted)
-                    .padding(.vertical, 8)
-            }
-            ForEach(call.turns) { turn in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(role(turn.role)).font(.caption.weight(.semibold))
-                            .foregroundStyle(turn.role == .user ? mint : turn.role == .assistant ? blue : muted)
-                        if turn.pending { Text(t("实时", "Live")).font(.caption).foregroundStyle(muted) }
-                        Spacer()
-                        if !turn.pcm.isEmpty, call.phase == .idle {
-                            Button { call.replayTurn(turn) } label: {
-                                Image(systemName: call.replayID == turn.id ? "stop.circle" : "play.circle")
-                                    .font(.title3)
-                                    .frame(minWidth: 44, minHeight: 44)
-                            }
-                            .accessibilityLabel(call.replayID == turn.id ? t("停止播放", "Stop playback") : t("回听语音", "Replay audio"))
-                        }
+                    .padding(.vertical, 24)
+            } else {
+                LazyVStack(spacing: 12) {
+                    ForEach(call.turns) { turn in
+                        historyRow(turn)
                     }
-                    if !turn.text.isEmpty { Text(turn.text).font(.body).textSelection(.enabled) }
                 }
-                .padding(14)
-                .background(panel, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.vertical, 14)
             }
         }
+        .padding(.horizontal, 14)
+        .background(panel, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    @ViewBuilder
+    private func historyRow(_ turn: Turn) -> some View {
+        if turn.role == .note {
+            Text(turn.text)
+                .font(.footnote)
+                .foregroundStyle(muted)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity)
+        } else {
+            let fromUser = turn.role == .user
+            let color = fromUser ? mint : blue
+            VStack(alignment: .leading, spacing: 6) {
+                Text(fromUser ? t("我", "Me") : "Chatbot")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(color)
+                if !turn.text.isEmpty {
+                    Text(turn.text)
+                        .font(.body)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if turn.pending, fromUser {
+                    Text(t("正在转写…", "Transcribing…"))
+                        .font(.footnote)
+                        .foregroundStyle(muted)
+                }
+                if !turn.pcm.isEmpty {
+                    historyAudio(turn, color: color)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(color.opacity(fromUser ? 0.13 : 0.09),
+                        in: UnevenRoundedRectangle(
+                            topLeadingRadius: fromUser ? 14 : 5,
+                            bottomLeadingRadius: 14,
+                            bottomTrailingRadius: 14,
+                            topTrailingRadius: fromUser ? 5 : 14
+                        ))
+            .padding(fromUser ? .leading : .trailing, typeSize.isAccessibilitySize ? 0 : 34)
+            .frame(maxWidth: .infinity, alignment: fromUser ? .trailing : .leading)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func historyAudio(_ turn: Turn, color: Color) -> some View {
+        let playing = call.replayID == turn.id
+        let seconds = turn.pcm.count / (turn.role == .user ? 32_000 : 48_000)
+        let duration = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        return Button { call.replayTurn(turn) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
+                    .font(.title3)
+                Text(duration).font(.subheadline.monospacedDigit())
+            }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(call.phase == .idle ? color : muted)
+        .disabled(call.phase != .idle)
+        .accessibilityLabel(playing ? t("停止播放", "Stop playback") : t("回听语音", "Replay audio"))
+        .accessibilityValue(duration)
     }
 
     private func message(_ text: String) -> String {
@@ -223,7 +278,7 @@ struct CallScreen: View {
         case "Allow microphone access in Settings to start a call.":
             return "请在系统设置中允许麦克风访问，然后重新通话。"
         case "The selected provider is missing its local configuration.":
-            return "所选语音服务缺少本地地址或密钥。"
+            return "所选语音服务缺少直连配置。请在会话设置中填写 Web 语音服务的代理地址。"
         case "The selected provider is unavailable. Check the relay configuration.":
             return "所选语音服务不可用。请检查代理配置。"
         case "Enter a valid HTTP or HTTPS relay address in Settings.":
@@ -236,14 +291,6 @@ struct CallScreen: View {
             return "代理需要使用 16 kHz PCM 输入和 24 kHz PCM 输出。"
         default:
             return text
-        }
-    }
-
-    private func role(_ role: Turn.Role) -> String {
-        switch role {
-        case .user: t("你", "You")
-        case .assistant: t("语音助手", "Assistant")
-        case .note: t("会话事件", "Session event")
         }
     }
 
@@ -300,6 +347,9 @@ struct CallScreen: View {
                         LabeledContent(t("上游端点", "Upstream"), value: profile.endpointHost)
                         LabeledContent(t("服务状态", "Provider status"),
                                        value: profile.ready ? t("已配置", "Configured") : t("未配置", "Unavailable"))
+                    } else if relay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(t("请检查随 App 打包的语音服务配置，或填写 Web 语音代理地址。", "Check the bundled provider configuration or enter the Web voice relay address."))
+                            .foregroundStyle(.secondary)
                     } else {
                         Text(t("请确认代理地址和服务状态。", "Check the relay address and server status."))
                             .foregroundStyle(.secondary)

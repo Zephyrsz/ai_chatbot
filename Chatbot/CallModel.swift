@@ -63,7 +63,8 @@ final class CallModel: ObservableObject {
     private var socket: URLSessionWebSocketTask?
     private var worker: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
-    private var sender: AsyncStream<(Data, Double)>.Continuation?
+    private var sender: AsyncStream<Data>.Continuation?
+    private var microphoneFrames: AsyncStream<(Data, Double)>.Continuation?
     private var microphoneWatchdog: Task<Void, Never>?
     private var replay: AVAudioPlayer?
     private var replacing = false
@@ -197,6 +198,7 @@ final class CallModel: ObservableObject {
         }
         phase = .closing
         sender?.finish()
+        microphoneFrames?.finish()
         audio.stop()
         micLevel = 0
         speaking = false
@@ -219,6 +221,8 @@ final class CallModel: ObservableObject {
         microphoneWatchdog = nil
         sender?.finish()
         sender = nil
+        microphoneFrames?.finish()
+        microphoneFrames = nil
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         audio.stop()
@@ -334,24 +338,49 @@ final class CallModel: ObservableObject {
 
     private func startAudio(_ socket: URLSessionWebSocketTask, _ id: UUID) throws {
         guard phase == .connecting, callID == id else { return }
-        let (frames, continuation) = AsyncStream<(Data, Double)>.makeStream(bufferingPolicy: .bufferingNewest(30))
-        sender = continuation
-        try audio.start(echoCancellation: echoCancellation) { data, level in
-            continuation.yield((data, level))
+        let (capturedFrames, capture) = AsyncStream<(Data, Double)>.makeStream(bufferingPolicy: .bufferingNewest(30))
+        let (outgoingFrames, outgoing) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(30))
+        microphoneFrames = capture
+        sender = outgoing
+        let onFrame: (Data, Double) -> Void = { data, level in
+            capture.yield((data, level))
+            outgoing.yield(data)
         }
+        try audio.start(echoCancellation: echoCancellation, frame: onFrame)
         phase = .live
         timeout?.cancel()
         microphoneWatchdog = Task {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard callID == id, phase == .live, !receivedMicrophoneFrame else { return }
-            error = "The microphone produced no audio. Check your input device and try again."
+            if echoCancellation {
+                log("No microphone frames with voice processing. Retrying with standard input.")
+                audio.stop()
+                speaking = false
+                do {
+                    try audio.start(echoCancellation: false, frame: onFrame)
+                    try await Task.sleep(for: .seconds(3))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    self.error = error.localizedDescription
+                    finish()
+                    return
+                }
+                guard callID == id, phase == .live, !receivedMicrophoneFrame else { return }
+            }
+            error = "The app could not start microphone capture on the current audio route."
             finish()
         }
         Task {
+            for await (frame, level) in capturedFrames {
+                guard callID == id, phase == .live else { return }
+                captureMicrophone(frame, level: level)
+            }
+        }
+        Task {
             do {
-                for await (frame, level) in frames {
+                for await frame in outgoingFrames {
                     guard callID == id, phase == .live else { return }
-                    captureMicrophone(frame, level: level)
                     try await send(["type": "input_audio_buffer.append", "audio": frame.base64EncodedString()],
                                    through: socket, logged: false)
                 }

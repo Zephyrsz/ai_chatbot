@@ -27,17 +27,16 @@ final class VoiceAudio {
                            frame: @escaping (Data, Double) -> Void) throws {
         let input = engine.inputNode
         if echoCancellation { try input.setVoiceProcessingEnabled(true) }
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0,
+        guard input.inputFormat(forBus: 0).sampleRate > 0,
+              input.inputFormat(forBus: 0).channelCount > 0,
               let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
-                                         channels: 1, interleaved: true),
-              let converter = AVAudioConverter(from: format, to: target) else {
+                                         channels: 1, interleaved: true) else {
             throw VoiceError.message("麦克风音频格式不可用。")
         }
-        let capture = PCMFramer(converter: converter, target: target, frame: frame)
+        let capture = PCMFramer(target: target, frame: frame)
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playbackFormat)
-        input.installTap(onBus: 0, bufferSize: 960, format: format) { buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 960, format: nil) { buffer, _ in
             capture.consume(buffer)
         }
         tapInstalled = true
@@ -91,22 +90,27 @@ final class VoiceAudio {
 }
 
 private final class PCMFramer {
-    let converter: AVAudioConverter
+    private var converter: AVAudioConverter?
     let target: AVAudioFormat
     let frame: (Data, Double) -> Void
     var pending = Data()
 
-    init(converter: AVAudioConverter, target: AVAudioFormat, frame: @escaping (Data, Double) -> Void) {
-        self.converter = converter
+    init(target: AVAudioFormat, frame: @escaping (Data, Double) -> Void) {
         self.target = target
         self.frame = frame
     }
 
     func consume(_ buffer: AVAudioPCMBuffer) {
+        guard buffer.frameLength > 0, buffer.format.sampleRate > 0 else { return }
+        // The active route determines the actual format delivered by the tap.
+        if converter?.inputFormat != buffer.format {
+            converter = AVAudioConverter(from: buffer.format, to: target)
+        }
+        guard let converter else { return }
         let capacity = AVAudioFrameCount(ceil(Double(buffer.frameLength) * 16_000 / buffer.format.sampleRate)) + 32
         guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
         var supplied = false
-        converter.convert(to: output, error: nil) { _, status in
+        let result = converter.convert(to: output, error: nil) { _, status in
             if supplied {
                 status.pointee = .noDataNow
                 return nil
@@ -115,7 +119,7 @@ private final class PCMFramer {
             status.pointee = .haveData
             return buffer
         }
-        guard let samples = output.int16ChannelData?[0] else { return }
+        guard result != .error, let samples = output.int16ChannelData?[0] else { return }
         pending.append(Data(bytes: samples, count: Int(output.frameLength) * 2))
         while pending.count >= 640 {
             let chunk = Data(pending.prefix(640))

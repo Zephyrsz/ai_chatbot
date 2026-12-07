@@ -63,13 +63,17 @@ final class CallModel: ObservableObject {
     private var socket: URLSessionWebSocketTask?
     private var worker: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
-    private var sender: AsyncStream<Data>.Continuation?
+    private var sender: AsyncStream<(Data, Double)>.Continuation?
+    private var microphoneWatchdog: Task<Void, Never>?
     private var replay: AVAudioPlayer?
     private var replacing = false
     private var callID = UUID()
     private var userID: String?
     private var userItemIDs: [String: String] = [:]
     private var microphoneLeadIn = Data()
+    private var speechFrames = 0
+    private var quietFrames = 0
+    private var receivedMicrophoneFrame = false
     private var assistantID: String?
     private var serial = 0
     private var activeProvider = Provider.doubao
@@ -211,6 +215,8 @@ final class CallModel: ObservableObject {
         worker = nil
         timeout?.cancel()
         timeout = nil
+        microphoneWatchdog?.cancel()
+        microphoneWatchdog = nil
         sender?.finish()
         sender = nil
         socket?.cancel(with: .normalClosure, reason: nil)
@@ -225,6 +231,9 @@ final class CallModel: ObservableObject {
         userID = nil
         userItemIDs.removeAll()
         microphoneLeadIn.removeAll()
+        speechFrames = 0
+        quietFrames = 0
+        receivedMicrophoneFrame = false
         assistantID = nil
         sessionID = ""
         serial = 0
@@ -325,29 +334,24 @@ final class CallModel: ObservableObject {
 
     private func startAudio(_ socket: URLSessionWebSocketTask, _ id: UUID) throws {
         guard phase == .connecting, callID == id else { return }
-        let (frames, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(30))
+        let (frames, continuation) = AsyncStream<(Data, Double)>.makeStream(bufferingPolicy: .bufferingNewest(30))
         sender = continuation
-        try audio.start(echoCancellation: echoCancellation) { [weak self] data, level in
-            continuation.yield(data)
-            Task { @MainActor in
-                guard let self, self.callID == id, self.phase == .live else { return }
-                self.micLevel = level
-                if self.listening, let userID = self.userID {
-                    self.updateTurn(.user, userID) { $0.pcm.append(data) }
-                } else {
-                    self.microphoneLeadIn.append(data)
-                    // Server speech detection can arrive after the first syllable.
-                    let excess = self.microphoneLeadIn.count - 16_000
-                    if excess > 0 { self.microphoneLeadIn.removeFirst(excess) }
-                }
-            }
+        try audio.start(echoCancellation: echoCancellation) { data, level in
+            continuation.yield((data, level))
         }
         phase = .live
         timeout?.cancel()
+        microphoneWatchdog = Task {
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard callID == id, phase == .live, !receivedMicrophoneFrame else { return }
+            error = "The microphone produced no audio. Check your input device and try again."
+            finish()
+        }
         Task {
             do {
-                for await frame in frames {
+                for await (frame, level) in frames {
                     guard callID == id, phase == .live else { return }
+                    captureMicrophone(frame, level: level)
                     try await send(["type": "input_audio_buffer.append", "audio": frame.base64EncodedString()],
                                    through: socket, logged: false)
                 }
@@ -357,6 +361,46 @@ final class CallModel: ObservableObject {
                 finish()
             }
         }
+    }
+
+    private func captureMicrophone(_ frame: Data, level: Double) {
+        if !receivedMicrophoneFrame {
+            receivedMicrophoneFrame = true
+            microphoneWatchdog?.cancel()
+            log("Microphone capture started · 16 kHz PCM")
+        }
+        micLevel = max(level, micLevel * 0.85)
+        // Each frame covers 20 ms. Keep a short lead-in and require sustained
+        // input so a tap or isolated noise does not start a history entry.
+        let hasVoice = level >= 0.035
+        if listening, let userID {
+            updateTurn(.user, userID) { $0.pcm.append(frame) }
+            quietFrames = hasVoice ? 0 : quietFrames + 1
+            if quietFrames >= 30 { endUserCapture() }
+            return
+        }
+        microphoneLeadIn.append(frame)
+        let excess = microphoneLeadIn.count - 16_000
+        if excess > 0 { microphoneLeadIn.removeFirst(excess) }
+        speechFrames = hasVoice && !speaking ? speechFrames + 1 : 0
+        if speechFrames >= 3 { beginUserCapture() }
+    }
+
+    private func beginUserCapture(item: String? = nil) {
+        let key = item ?? UUID().uuidString
+        userID = key
+        listening = true
+        speechFrames = 0
+        quietFrames = 0
+        updateTurn(.user, key) { $0.pcm.append(microphoneLeadIn) }
+        microphoneLeadIn.removeAll(keepingCapacity: true)
+    }
+
+    private func endUserCapture() {
+        listening = false
+        speechFrames = 0
+        quietFrames = 0
+        if let userID { updateTurn(.user, userID) { $0.pending = false } }
     }
 
     private func nextEventID() -> String {
@@ -420,19 +464,18 @@ final class CallModel: ObservableObject {
         case "session.closed":
             finish()
         case "input_audio_buffer.speech_started", "conversation.item.input_audio_transcription.started":
-            if !listening {
-                let key = item ?? UUID().uuidString
-                userID = key
-                updateTurn(.user, key) { $0.pcm.append(microphoneLeadIn) }
-                microphoneLeadIn.removeAll(keepingCapacity: true)
+            let knownTurn = item.flatMap { userItemIDs[$0] }
+            let previousTurnHasServerID = userID.map { userItemIDs.values.contains($0) } ?? false
+            if userID == nil || (!listening && item != nil && knownTurn == nil && previousTurnHasServerID) {
+                beginUserCapture(item: item)
             }
-            if let item, let userID { userItemIDs[item] = userID }
-            listening = true
+            if let item, let userID, knownTurn == nil { userItemIDs[item] = userID }
             assistantID = nil
             audio.flush()
             speaking = false
         case "input_audio_buffer.speech_stopped":
-            listening = false
+            let key = item.flatMap { userItemIDs[$0] } ?? userID
+            if key == userID { endUserCapture() }
         case "conversation.item.input_audio_transcription.delta", "conversation.item.input_audio_transcription.completed":
             let key = item.flatMap { userItemIDs[$0] } ?? userID ?? item ?? UUID().uuidString
             if let item { userItemIDs[item] = key }
@@ -441,13 +484,13 @@ final class CallModel: ObservableObject {
                 if !transcript.isEmpty { $0.text = transcript } else { $0.text += delta }
                 $0.pending = !done
             }
-            if done, userID == key { listening = false; userID = nil }
+            if done, userID == key { endUserCapture(); userID = nil }
         case "conversation.item.input_audio_transcription.failed":
             let key = item.flatMap { userItemIDs[$0] } ?? userID
             if let key {
                 updateTurn(.user, key) { $0.pending = false }
             }
-            if userID == key { listening = false; userID = nil }
+            if userID == key { endUserCapture(); userID = nil }
             updateTurn(.note, UUID().uuidString) {
                 $0.text = (event["error"] as? [String: Any])?["message"] as? String ?? "Transcription failed."
                 $0.pending = false

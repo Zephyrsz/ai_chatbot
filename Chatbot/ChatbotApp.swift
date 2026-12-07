@@ -277,6 +277,8 @@ struct CallScreen: View {
         switch text {
         case "Allow microphone access in Settings to start a call.":
             return "请在系统设置中允许麦克风访问，然后重新通话。"
+        case "The microphone produced no audio. Check your input device and try again.":
+            return "麦克风没有输出音频。请检查当前音频输入设备，然后重新通话。"
         case "The selected provider is missing its local configuration.":
             return "所选语音服务缺少直连配置。请在会话设置中填写 Web 语音服务的代理地址。"
         case "The selected provider is unavailable. Check the relay configuration.":

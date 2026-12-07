@@ -11,6 +11,7 @@ struct DirectProvider: Decodable {
         var profiles: [String: Self] = [:]
         let doubao = readConfig(.doubao)
         let qwen = readConfig(.qwen)
+        let lingx = readConfig(.lingx)
         let instructions = "You are a creative assistant that helps with design tasks."
         if let key = doubao["doubao_key"], !key.isEmpty {
             profiles[Provider.doubao.rawValue] = Self(
@@ -25,6 +26,12 @@ struct DirectProvider: Decodable {
             profiles[Provider.qwen.rawValue] = Self(
                 endpoint: URL(string: "wss://cn-beijing.maas.qwencloudapi.com/api-ws/v1/realtime?model=\(model)")!,
                 apiKey: key, model: model, speaker: "longanqian_v3.1", instructions: instructions
+            )
+        }
+        if let key = lingx["lingx_key"], !key.isEmpty {
+            profiles[Provider.lingx.rawValue] = Self(
+                endpoint: LingxSession.origin, apiKey: key, model: "harness",
+                speaker: lingx["voice_code"] ?? "", instructions: ""
             )
         }
         if let url = Bundle.main.url(forResource: "LocalProviders", withExtension: "json"),
@@ -54,7 +61,7 @@ struct DirectProvider: Decodable {
     }
 
     var profile: RelayConfig.Profile {
-        .init(ready: endpoint.scheme == "wss" && endpoint.host != nil && !apiKey.isEmpty,
+        .init(ready: (endpoint == LingxSession.origin || endpoint.scheme == "wss") && endpoint.host != nil && !apiKey.isEmpty,
               model: model, speaker: speaker, instructions: instructions,
               endpointHost: endpoint.host ?? "")
     }
@@ -63,6 +70,7 @@ struct DirectProvider: Decodable {
         var request = URLRequest(url: endpoint, timeoutInterval: 15)
         switch provider {
         case .doubao: request.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        case .lingx: break
         case .qwen: request.setValue("Bearer " + apiKey, forHTTPHeaderField: "Authorization")
         }
         return request

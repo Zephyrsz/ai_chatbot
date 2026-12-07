@@ -9,12 +9,13 @@ enum VoiceError: LocalizedError {
 }
 
 enum Provider: String, CaseIterable, Identifiable {
-    case doubao, qwen
+    case doubao, qwen, lingx
     var id: String { rawValue }
     func label(_ english: Bool) -> String {
         switch self {
         case .doubao: english ? "Doubao" : "豆包"
         case .qwen: english ? "Qwen" : "通义千问"
+        case .lingx: english ? "LingX" : "聆芯"
         }
     }
 }
@@ -56,6 +57,8 @@ final class CallModel: ObservableObject {
     @Published private(set) var speaking = false
     @Published private(set) var listening = false
     @Published private(set) var sessionID = ""
+    @Published private(set) var queuePosition: Int?
+    @AppStorage("lingxExternalUserID") private var lingxUserID = ""
     @Published private(set) var replayID: String?
     @Published var error: String?
 
@@ -76,6 +79,8 @@ final class CallModel: ObservableObject {
     private var quietFrames = 0
     private var receivedMicrophoneFrame = false
     private var assistantID: String?
+    private var interruptedResponses: Set<String> = []
+    private var lingxEventIDs: Set<String> = []
     private var serial = 0
     private var activeProvider = Provider.doubao
     private var greeting = ""
@@ -128,8 +133,8 @@ final class CallModel: ObservableObject {
                 guard let profile = config.providers[provider.rawValue], profile.ready else {
                     throw VoiceError.message("The selected provider is unavailable. Check the relay configuration.")
                 }
-                guard config.inputRate == 16_000, config.outputRate == 24_000,
-                      config.asrFormat == "pcm", ["pcm", "pcm_s16le"].contains(config.ttsFormat) else {
+                guard provider == .lingx || (config.inputRate == 16_000 && config.outputRate == 24_000
+                      && config.asrFormat == "pcm" && ["pcm", "pcm_s16le"].contains(config.ttsFormat)) else {
                     throw VoiceError.message("The relay must use 16 kHz PCM input and 24 kHz PCM output.")
                 }
                 guard await AVAudioApplication.requestRecordPermission() else {
@@ -137,6 +142,11 @@ final class CallModel: ObservableObject {
                 }
                 try Task.checkCancellation()
                 connectedRelay = relay
+                if provider == .lingx {
+                    try await runLingx(relay: relay, voice: speaker.isEmpty ? profile.speaker : speaker, id: id)
+                    if callID == id { finish() }
+                    return
+                }
                 let selectedModel = model.isEmpty ? profile.model : model
                 let request: URLRequest
                 if let relay {
@@ -169,18 +179,7 @@ final class CallModel: ObservableObject {
                     try await send(try doubaoEvent(model: selectedModel, voice: voice, prompt: prompt,
                                                    format: config.ttsFormat), through: socket)
                 }
-                while !Task.isCancelled {
-                    let message = try await socket.receive()
-                    try Task.checkCancellation()
-                    let data: Data
-                    switch message {
-                    case .string(let string): data = Data(string.utf8)
-                    case .data(let bytes): data = bytes
-                    @unknown default: continue
-                    }
-                    guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
-                    try await handle(event, socket: socket, id: id)
-                }
+                try await receiveEvents(socket, id: id)
             } catch {
                 if callID == id {
                     if phase != .closing { self.error = error.localizedDescription }
@@ -190,9 +189,91 @@ final class CallModel: ObservableObject {
         }
     }
 
+    private func receiveEvents(_ socket: URLSessionWebSocketTask, id: UUID) async throws {
+        while !Task.isCancelled, self.socket === socket {
+            let message = try await socket.receive()
+            try Task.checkCancellation()
+            let data: Data
+            switch message {
+            case .string(let string): data = Data(string.utf8)
+            case .data(let bytes): data = bytes
+            @unknown default: continue
+            }
+            guard let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            try await handle(event, socket: socket, id: id)
+        }
+    }
+
+    private func runLingx(relay: URL?, voice: String, id: UUID) async throws {
+        let voiceCode = voice.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard voiceCode.count <= 64 else {
+            throw VoiceError.message("LingX voice codes can contain up to 64 characters.")
+        }
+        if lingxUserID.isEmpty { lingxUserID = "ios." + UUID().uuidString.lowercased() }
+        let userID = lingxUserID
+        var ticketSessionID: String?
+        for attempt in 0...1 {
+            let connection: URLSessionWebSocketTask
+            if let relay {
+                var url = URLComponents(url: relay.appending(path: "duplex"), resolvingAgainstBaseURL: false)!
+                url.scheme = relay.scheme == "https" ? "wss" : "ws"
+                url.queryItems = [.init(name: "provider", value: "lingx"), .init(name: "externalUserId", value: userID)]
+                if !voiceCode.isEmpty { url.queryItems?.append(.init(name: "voiceCode", value: voiceCode)) }
+                connection = URLSession.shared.webSocketTask(with: url.url!)
+            } else {
+                guard let profile = DirectProvider.profiles[Provider.lingx.rawValue] else {
+                    throw VoiceError.message("The selected provider is missing its local configuration.")
+                }
+                let ticket = try await LingxSession.ticket(key: profile.apiKey, userID: userID,
+                                                           voice: voiceCode, sessionID: ticketSessionID)
+                ticketSessionID = ticket.sessionID
+                sessionID = ticket.sessionID
+                connection = LingxSession.transport.webSocketTask(with: ticket.url)
+            }
+            try Task.checkCancellation()
+            socket = connection
+            connection.resume()
+            startTimeout(id, seconds: 25)
+            do {
+                try await receiveEvents(connection, id: id)
+                return
+            } catch {
+                try Task.checkCancellation()
+                guard phase != .closing else { return }
+                let code = connection.closeCode.rawValue
+                if code == 1000 { return }
+                if let voiceError = error as? VoiceError { throw voiceError }
+                guard relay == nil, attempt == 0, LingxSession.retryableCloseCodes.contains(code) else {
+                    throw VoiceError.message("LingX disconnected (WebSocket \(code)).")
+                }
+                prepareLingxReconnect()
+                connection.cancel(with: .goingAway, reason: nil)
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func prepareLingxReconnect() {
+        timeout?.cancel()
+        microphoneWatchdog?.cancel()
+        sender?.finish()
+        microphoneFrames?.finish()
+        audio.stop()
+        endUserCapture()
+        userID = nil
+        assistantID = nil
+        microphoneLeadIn.removeAll()
+        receivedMicrophoneFrame = false
+        micLevel = 0
+        speaking = false
+        queuePosition = nil
+        phase = .connecting
+        log("LingX reconnecting")
+    }
+
     func hangUp() {
         guard phase != .idle, phase != .closing else { return }
-        guard phase == .live, activeProvider == .doubao, let socket else {
+        guard phase == .live, activeProvider != .qwen, let socket else {
             finish()
             return
         }
@@ -239,6 +320,9 @@ final class CallModel: ObservableObject {
         quietFrames = 0
         receivedMicrophoneFrame = false
         assistantID = nil
+        interruptedResponses.removeAll()
+        lingxEventIDs.removeAll()
+        queuePosition = nil
         sessionID = ""
         serial = 0
         for index in turns.indices { turns[index].pending = false }
@@ -331,7 +415,10 @@ final class CallModel: ObservableObject {
         timeout = Task {
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard callID == id else { return }
-            if phase == .connecting { error = "The voice session timed out. Check the relay and try again." }
+            if phase == .connecting {
+                error = activeProvider == .lingx ? "LingX did not become ready in time."
+                    : "The voice session timed out. Check the relay and try again."
+            }
             finish()
         }
     }
@@ -373,19 +460,25 @@ final class CallModel: ObservableObject {
         }
         Task {
             for await (frame, level) in capturedFrames {
-                guard callID == id, phase == .live else { return }
+                guard callID == id, phase == .live, self.socket === socket else { return }
                 captureMicrophone(frame, level: level)
             }
         }
         Task {
             do {
+                var packet = Data()
                 for await frame in outgoingFrames {
-                    guard callID == id, phase == .live else { return }
-                    try await send(["type": "input_audio_buffer.append", "audio": frame.base64EncodedString()],
+                    guard callID == id, phase == .live, self.socket === socket else { return }
+                    packet.append(frame)
+                    if activeProvider == .lingx, packet.count < 3_200 { continue }
+                    let encoded = packet.base64EncodedString()
+                    packet.removeAll(keepingCapacity: true)
+                    try await send(["type": "input_audio_buffer.append", "audio": encoded],
                                    through: socket, logged: false)
                 }
             } catch {
-                guard callID == id, phase == .live else { return }
+                guard callID == id, phase == .live, self.socket === socket else { return }
+                if activeProvider == .lingx { return } // The receive loop handles socket closure.
                 self.error = error.localizedDescription
                 finish()
             }
@@ -478,11 +571,17 @@ final class CallModel: ObservableObject {
         let response = event["response_id"] as? String
         let delta = event["delta"] as? String ?? ""
         let transcript = event["transcript"] as? String ?? event["text"] as? String ?? ""
+        if activeProvider == .lingx, let eventID = event["event_id"] as? String,
+           !eventID.isEmpty, !lingxEventIDs.insert(eventID).inserted { return }
         if !type.isEmpty, !type.hasSuffix("audio.delta") { log("← " + type) }
         switch type {
         case "session.created", "session.updated":
             if let session = event["session"] as? [String: Any] {
                 sessionID = session["id"] as? String ?? sessionID
+            }
+            if activeProvider == .lingx, type == "session.updated", phase == .connecting {
+                queuePosition = nil
+                try startAudio(socket, id)
             }
             if activeProvider == .doubao, phase == .connecting {
                 for event in speechEvents(greeting, prefix: "speech_text_buffer") {
@@ -492,6 +591,32 @@ final class CallModel: ObservableObject {
             }
         case "session.closed":
             finish()
+        case "lingx.reconnecting" where activeProvider == .lingx && phase != .closing:
+            prepareLingxReconnect()
+            startTimeout(id, seconds: 15)
+        case "harness.line.queued" where activeProvider == .lingx && phase == .connecting:
+            queuePosition = event["position"] as? Int
+            startTimeout(id, seconds: 60)
+        case "harness.transcript.partial" where activeProvider == .lingx && phase == .live:
+            guard event["role"] as? String == "user", !transcript.isEmpty else { return }
+            if userID == nil { beginUserCapture() }
+            if let userID { updateTurn(.user, userID) { $0.text = transcript } }
+        case "harness.playback.clear", "response.done":
+            guard activeProvider == .lingx else { return }
+            let details = event["response"] as? [String: Any]
+            let key = response ?? details?["id"] as? String
+            if type == "harness.playback.clear" || details?["status"] as? String == "cancelled" {
+                if let key = key ?? assistantID { interruptedResponses.insert(key) }
+                if key == nil || key == assistantID {
+                    audio.flush()
+                    speaking = false
+                }
+            }
+            if let key = key ?? assistantID, let index = turns.lastIndex(where: {
+                $0.id == Turn.Role.assistant.rawValue + ":" + callID.uuidString + ":" + key
+            }) {
+                turns[index].pending = false
+            }
         case "input_audio_buffer.speech_started", "conversation.item.input_audio_transcription.started":
             let knownTurn = item.flatMap { userItemIDs[$0] }
             let previousTurnHasServerID = userID.map { userItemIDs.values.contains($0) } ?? false
@@ -499,9 +624,11 @@ final class CallModel: ObservableObject {
                 beginUserCapture(item: item)
             }
             if let item, let userID, knownTurn == nil { userItemIDs[item] = userID }
-            assistantID = nil
-            audio.flush()
-            speaking = false
+            if activeProvider != .lingx {
+                assistantID = nil
+                audio.flush()
+                speaking = false
+            }
         case "input_audio_buffer.speech_stopped":
             let key = item.flatMap { userItemIDs[$0] } ?? userID
             if key == userID { endUserCapture() }
@@ -525,7 +652,7 @@ final class CallModel: ObservableObject {
                 $0.pending = false
             }
         case "response.created":
-            assistantID = nil
+            if activeProvider != .lingx { assistantID = nil }
         case "response.output_text.delta", "response.audio_transcript.delta",
              "response.output_text.done", "response.audio_transcript.done":
             let key = response ?? item ?? assistantID ?? UUID().uuidString
@@ -544,6 +671,7 @@ final class CallModel: ObservableObject {
                   let bytes = Data(base64Encoded: event["audio"] as? String ?? delta), !bytes.isEmpty else { return }
             let key = response ?? item ?? assistantID ?? UUID().uuidString
             assistantID = key
+            guard !interruptedResponses.contains(key) else { return }
             updateTurn(.assistant, key) { $0.pcm.append(bytes) }
             audio.play(bytes) { [weak self] in
                 guard let self else { return }
@@ -562,6 +690,20 @@ final class CallModel: ObservableObject {
         case "error", "":
             let message = (event["error"] as? [String: Any])?["message"] as? String
                 ?? event["error"] as? String ?? event["message"] as? String ?? event["code"] as? String
+            if activeProvider == .lingx {
+                let code = (event["error"] as? [String: Any])?["code"] as? String ?? event["code"] as? String
+                if phase != .closing, ["not_ready", "unsupported_field", "invalid_voice", "voice_failed", "invalid_event"].contains(code ?? "") {
+                    if let message { self.error = message }
+                    return
+                }
+                let rawCode = event["code"] ?? (event["error"] as? [String: Any])?["code"]
+                if let closeCode = rawCode as? Int, LingxSession.retryableCloseCodes.contains(closeCode) {
+                    return // Wait for the matching WebSocket close.
+                }
+                if code == "session_update_timeout" {
+                    return // The server follows these errors with a close code.
+                }
+            }
             if let message { throw VoiceError.message(message) }
             if type == "error" { throw VoiceError.message("The voice service returned an error.") }
         default: break

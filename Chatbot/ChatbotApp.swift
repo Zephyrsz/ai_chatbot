@@ -21,6 +21,7 @@ struct CallScreen: View {
     @AppStorage("doubaoVoice") private var doubaoVoice = ""
     @AppStorage("doubaoPrompt") private var doubaoPrompt = ""
     @AppStorage("qwenVoice") private var qwenVoice = ""
+    @AppStorage("lingxVoice") private var lingxVoice = ""
     @AppStorage("qwenPrompt") private var qwenPrompt = ""
     @State private var settings = false
     @State private var clearConfirmation = false
@@ -36,11 +37,20 @@ struct CallScreen: View {
 
     private func t(_ chinese: String, _ englishText: String) -> String { english ? englishText : chinese }
     private var profile: RelayConfig.Profile? { call.config?.providers[provider.rawValue] }
-    private var voice: Binding<String> { provider == .doubao ? $doubaoVoice : $qwenVoice }
+    private var voice: Binding<String> {
+        switch provider {
+        case .doubao: $doubaoVoice
+        case .qwen: $qwenVoice
+        case .lingx: $lingxVoice
+        }
+    }
     private var prompt: Binding<String> { provider == .doubao ? $doubaoPrompt : $qwenPrompt }
 
     private var status: String {
-        switch call.phase {
+        if let position = call.queuePosition {
+            return t("聆芯排队中 · 第 \(position) 位", "LingX queue · Position \(position)")
+        }
+        return switch call.phase {
         case .idle: t("待通话", "Ready to call")
         case .connecting: t("连接中", "Connecting")
         case .live: t("通话中", "In call")
@@ -369,7 +379,7 @@ struct CallScreen: View {
                     } else {
                         LabeledContent(t("模型", "Model"), value: profile?.model ?? "—")
                     }
-                    TextField(t("音色", "Voice"), text: voice,
+                    TextField(provider == .lingx ? t("音色库编码", "Voice code") : t("音色", "Voice"), text: voice,
                               prompt: Text(profile?.speaker ?? t("随服务端设置", "Server default")))
                         .accessibilityLabel(t("音色", "Voice"))
                 }
@@ -377,13 +387,15 @@ struct CallScreen: View {
                 .autocorrectionDisabled()
                 .disabled(call.phase != .idle)
 
-                Section(t("系统提示词", "System prompt")) {
-                    TextField(t("系统提示词", "System prompt"), text: prompt,
-                              prompt: Text(profile?.instructions ?? t("随服务端设置", "Server default")),
-                              axis: .vertical)
-                        .lineLimit(3...7)
+                if provider != .lingx {
+                    Section(t("系统提示词", "System prompt")) {
+                        TextField(t("系统提示词", "System prompt"), text: prompt,
+                                  prompt: Text(profile?.instructions ?? t("随服务端设置", "Server default")),
+                                  axis: .vertical)
+                            .lineLimit(3...7)
+                    }
+                    .disabled(call.phase != .idle)
                 }
-                .disabled(call.phase != .idle)
 
                 if provider == .doubao {
                     Section {

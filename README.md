@@ -2,9 +2,11 @@
 
 用 Xcode 打开 `Chatbot.xcodeproj`，选择 `Chatbot` scheme 和 iPhone 模拟器，然后按 ⌘R。部署目标为 iOS 17。
 
-选择豆包或通义千问，点击「开始通话」，结束时点击「挂断」。留空代理地址即可使用随 App 打包的配置直连。首次通话需要允许麦克风权限，真机运行还需要在 Xcode 中选择签名团队。
+选择豆包、通义千问或聆芯，点击「开始通话」，结束时点击「挂断」。留空代理地址即可使用随 App 打包的配置直连。首次通话需要允许麦克风权限，真机运行还需要在 Xcode 中选择签名团队。
 
-Xcode 从工程上一级读取 `doubao.cfg` 和 `qwen.cfg` 并复制到 App 资源中。豆包读取 `doubao_key` 和可选的 `voice_id`，千问读取 `qwen_key`。已有的 `Chatbot/LocalProviders.json` 可为缺少有效密钥的服务提供备用配置。这些资源包含可从 App 提取的凭据，带有这些资源的构建仅供个人安装。
+Xcode 从工程上一级读取 `doubao.cfg`、`qwen.cfg` 和 `lingx.cfg` 并复制到 App 资源中。豆包读取 `doubao_key` 和可选的 `voice_id`，千问读取 `qwen_key`，聆芯读取 `lingx_key` 和可选的 `voice_code`。已有的 `Chatbot/LocalProviders.json` 可为缺少有效密钥的服务提供备用配置。这些资源包含可从 App 提取的凭据，带有这些资源的构建仅供个人安装。
+
+聆芯直连时，App 通过 HTTPS 使用项目 Key 创建会话，再用一次性 ticket 连接 `wss://lingx.cn`。会话就绪后，每 100 ms 上传一帧 16 kHz PCM16，流式播放 24 kHz PCM16 回复。支持一次同会话续签重连。「会话设置」可填写音色库编码，留空使用聆芯账号默认音色。助手配置由聆芯账号管理。
 
 ## 让 iPhone 使用 Web 项目的语音服务
 

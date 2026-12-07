@@ -1,0 +1,84 @@
+{
+  "type": "session.create",
+  "event_id": "",
+  "session": {
+    "id": "",
+    "model": "",
+    "instructions": "",
+    "audio": {
+      "input": {
+        "format": {
+          "type": "pcm",
+          "rate": 16000
+        }
+      },
+      "output": {
+        "format": {
+          "type": "pcm_s16le",
+          "rate": 24000
+        },
+        "voice": ""
+      }
+    },
+    "tools": [
+      {
+        "type": "function",
+        "name": "volc_search",
+        "description": "Search the internet for up-to-date information. Use this tool when the user asks for current, factual, or web-based information. If the user's request depends on location, such as nearby places, local weather, local news, traffic, restaurants, stores, hospitals, events, or local services, and the location is not available in the conversation context, do not call this tool. Ask the user for their city, district, address, or current location first.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "array"
+            }
+          },
+          "required": [
+            "query"
+          ]
+        }
+      },
+      {
+        "type": "function",
+        "name": "detect_exit_intent",
+        "description": "用于识别用户是否明确表达结束、退出当前对话的意图。仅当用户明确提出终止会话、结束交互、关闭对话时，才可调用此工具。正向触发关键词包含但不限于：中文类（退出、结束、关闭、不聊了、到此为止、终止对话、再见、拜拜、结束吧、挂了、退下、滚蛋、滚下去、停止对话、结束聊天、退了、结束会话）、英文类（exit、close、end、quit、stop）。注意：用户仅切换话题、暂停讨论、稍后再聊、吐槽抱怨但未明确要求结束对话时，严禁调用此工具。",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason"
+          ]
+        }
+      }
+    ]
+  },
+  "extension": {
+    "asr": {
+      "extra": {}
+    },
+    "tts": {
+      "extra": {}
+    },
+    "dialog": {
+      "location": {
+        "longitude": 114.305556,
+        "latitude": 22.62,
+        "city": "深圳",
+        "country": "中国",
+        "province": "广东省",
+        "district": "南山区",
+        "town": "深圳",
+        "country_code": "CN",
+        "address": "中国深圳市南山区"
+      },
+      "extra": {
+        "audit_response": "抱歉，这个问题我无法回答，你可以换个其他话题，我会尽力为你提供帮助。",
+        "enable_loudness_norm": true,
+        "enable_music": false
+      }
+    }
+  }
+}

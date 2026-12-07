@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-07T07:59:52+00:00",
+  "title": "Design System — Operate for iOS",
+  "extensions": {
+    "colorMeta": {
+      "mint": {
+        "role": "primary",
+        "displayName": "Mint",
+        "tonalRamp": [
+          "oklch(from rgb(31% 88% 75%) 15% c h)",
+          "oklch(from rgb(31% 88% 75%) 26% c h)",
+          "oklch(from rgb(31% 88% 75%) 38% c h)",
+          "oklch(from rgb(31% 88% 75%) 49% c h)",
+          "oklch(from rgb(31% 88% 75%) 61% c h)",
+          "oklch(from rgb(31% 88% 75%) 72% c h)",
+          "oklch(from rgb(31% 88% 75%) 84% c h)",
+          "oklch(from rgb(31% 88% 75%) 95% c h)"
+        ]
+      },
+      "blue": {
+        "role": "secondary",
+        "displayName": "Blue",
+        "tonalRamp": [
+          "oklch(from rgb(43% 66% 100%) 15% c h)",
+          "oklch(from rgb(43% 66% 100%) 26% c h)",
+          "oklch(from rgb(43% 66% 100%) 38% c h)",
+          "oklch(from rgb(43% 66% 100%) 49% c h)",
+          "oklch(from rgb(43% 66% 100%) 61% c h)",
+          "oklch(from rgb(43% 66% 100%) 72% c h)",
+          "oklch(from rgb(43% 66% 100%) 84% c h)",
+          "oklch(from rgb(43% 66% 100%) 95% c h)"
+        ]
+      },
+      "hang-up": {
+        "role": "secondary",
+        "displayName": "Hang-up pink",
+        "tonalRamp": [
+          "oklch(from rgb(100% 57% 64%) 15% c h)",
+          "oklch(from rgb(100% 57% 64%) 26% c h)",
+          "oklch(from rgb(100% 57% 64%) 38% c h)",
+          "oklch(from rgb(100% 57% 64%) 49% c h)",
+          "oklch(from rgb(100% 57% 64%) 61% c h)",
+          "oklch(from rgb(100% 57% 64%) 72% c h)",
+          "oklch(from rgb(100% 57% 64%) 84% c h)",
+          "oklch(from rgb(100% 57% 64%) 95% c h)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Midnight ink",
+        "tonalRamp": [
+          "oklch(from rgb(3.6% 5.2% 7.7%) 15% c h)",
+          "oklch(from rgb(3.6% 5.2% 7.7%) 26% c h)",
+          "oklch(from rgb(3.6% 5.2% 7.7%) 38% c h)",
+          "oklch(from rgb(3.6% 5.2% 7.7%) 49% c h)",
+          "oklch(from rgb(3.6% 5.2% 7.7%) 61% c h)",
+          "oklch(from rgb(3.6% 5.2% 7.7%) 72% c h)",
+          "oklch(from rgb(3.6% 5.2% 7.7%) 84% c h)",
+          "oklch(from rgb(3.6% 5.2% 7.7%) 95% c h)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Midnight panel",
+        "tonalRamp": [
+          "oklch(from rgb(6% 8.6% 12.5%) 15% c h)",
+          "oklch(from rgb(6% 8.6% 12.5%) 26% c h)",
+          "oklch(from rgb(6% 8.6% 12.5%) 38% c h)",
+          "oklch(from rgb(6% 8.6% 12.5%) 49% c h)",
+          "oklch(from rgb(6% 8.6% 12.5%) 61% c h)",
+          "oklch(from rgb(6% 8.6% 12.5%) 72% c h)",
+          "oklch(from rgb(6% 8.6% 12.5%) 84% c h)",
+          "oklch(from rgb(6% 8.6% 12.5%) 95% c h)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted blue-gray",
+        "tonalRamp": [
+          "oklch(from rgb(65% 71% 77%) 15% c h)",
+          "oklch(from rgb(65% 71% 77%) 26% c h)",
+          "oklch(from rgb(65% 71% 77%) 38% c h)",
+          "oklch(from rgb(65% 71% 77%) 49% c h)",
+          "oklch(from rgb(65% 71% 77%) 61% c h)",
+          "oklch(from rgb(65% 71% 77%) 72% c h)",
+          "oklch(from rgb(65% 71% 77%) 84% c h)",
+          "oklch(from rgb(65% 71% 77%) 95% c h)"
+        ]
+      }
+    },
+    "motion": [
+      {
+        "name": "transcript-scroll",
+        "value": "SwiftUI easeOut, 180 ms",
+        "purpose": "Follow live transcript updates when Reduce Motion is off."
+      },
+      {
+        "name": "waveform",
+        "value": "SwiftUI TimelineView, minimum interval 1/24 s",
+        "purpose": "Animate activity while the channel is active and Reduce Motion is off."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Start call",
+      "kind": "button",
+      "refersTo": "start-call",
+      "description": "The primary action when idle.",
+      "html": "<button type=\"button\" class=\"ds-call-action\">Start call</button>",
+      "css": ".ds-call-action{min-height:54px;width:100%;border:0;border-radius:9999px;color:rgb(3.6% 5.2% 7.7%);background:rgb(31% 88% 75%);font:600 17px system-ui;cursor:pointer}.ds-call-action:focus-visible{outline:2px solid currentColor;outline-offset:-5px}.ds-call-action:active{opacity:.82}"
+    },
+    {
+      "name": "End call",
+      "kind": "button",
+      "refersTo": "end-call",
+      "description": "The primary action during the call.",
+      "html": "<button type=\"button\" class=\"ds-call-action\">End call</button>",
+      "css": ".ds-call-action{min-height:54px;width:100%;border:0;border-radius:9999px;color:rgb(3.6% 5.2% 7.7%);background:rgb(100% 57% 64%);font:600 17px system-ui;cursor:pointer}.ds-call-action:focus-visible{outline:2px solid currentColor;outline-offset:-5px}.ds-call-action:active{opacity:.82}"
+    },
+    {
+      "name": "Voice stage",
+      "kind": "card",
+      "refersTo": "voice-stage",
+      "description": "Call phase paired with caller and assistant status.",
+      "html": "<section class=\"ds-stage\"><strong>In call</strong><hr><div><span>Your voice<br><small>Listening</small></span><span class=\"ds-wave\" aria-hidden=\"true\"><i style=\"height:5px\"></i><i style=\"height:8px\"></i><i style=\"height:12px\"></i><i style=\"height:16px\"></i><i style=\"height:10px\"></i><i style=\"height:19px\"></i><i style=\"height:14px\"></i><i style=\"height:10px\"></i><i style=\"height:13px\"></i><i style=\"height:8px\"></i><i style=\"height:5px\"></i></span></div><div><span>Assistant voice<br><small>Waiting for audio</small></span><span class=\"ds-wave\" aria-hidden=\"true\"><i style=\"height:5px\"></i><i style=\"height:8px\"></i><i style=\"height:12px\"></i><i style=\"height:16px\"></i><i style=\"height:10px\"></i><i style=\"height:19px\"></i><i style=\"height:14px\"></i><i style=\"height:10px\"></i><i style=\"height:13px\"></i><i style=\"height:8px\"></i><i style=\"height:5px\"></i></span></div></section>",
+      "css": ".ds-stage{background:rgb(6% 8.6% 12.5%);color:white;border-radius:16px;padding:20px;font:600 15px system-ui}.ds-stage strong{font-size:22px}.ds-stage hr{border:0;border-top:1px solid rgba(255,255,255,.15);margin:18px 0}.ds-stage div{display:flex;align-items:center;justify-content:space-between;gap:12px}.ds-stage div+div{margin-top:18px}.ds-stage small{color:rgb(65% 71% 77%);font-weight:400}.ds-stage div:last-child .ds-wave{color:rgb(43% 66% 100%);opacity:.48}.ds-wave{display:inline-flex;justify-content:center;align-items:center;width:94px;height:34px;gap:4px;color:rgb(31% 88% 75%)}.ds-wave i{width:4px;border-radius:9999px;background:currentColor;opacity:.95}"
+    },
+    {
+      "name": "Transcript turn",
+      "kind": "card",
+      "refersTo": "transcript-turn",
+      "description": "A channel label above selectable transcript text.",
+      "html": "<article class=\"ds-turn\"><strong>Assistant</strong><p>Good morning. How can I help?</p></article>",
+      "css": ".ds-turn{background:rgb(6% 8.6% 12.5%);color:white;border-radius:14px;padding:14px;font:17px system-ui}.ds-turn strong{color:rgb(43% 66% 100%);font-size:12px}.ds-turn p{margin:6px 0 0}"
+    },
+    {
+      "name": "Waveform",
+      "kind": "custom",
+      "refersTo": "waveform",
+      "description": "A static preview of caller activity.",
+      "html": "<span class=\"ds-wave\" aria-hidden=\"true\"><i style=\"height:5px\"></i><i style=\"height:8px\"></i><i style=\"height:12px\"></i><i style=\"height:16px\"></i><i style=\"height:10px\"></i><i style=\"height:19px\"></i><i style=\"height:14px\"></i><i style=\"height:10px\"></i><i style=\"height:13px\"></i><i style=\"height:8px\"></i><i style=\"height:5px\"></i></span>",
+      "css": ".ds-wave{display:inline-flex;justify-content:center;align-items:center;width:94px;height:34px;gap:4px;color:rgb(31% 88% 75%)}.ds-wave i{width:4px;border-radius:9999px;background:currentColor;opacity:.95}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Midnight Voice Console",
+    "overview": "Operate’s iOS app carries the web console’s midnight palette and paired voice channels into a native call screen. The call state and both channels stay easy to scan while the conversation scrolls. SwiftUI navigation, forms, and sheets carry secondary tasks.",
+    "keyCharacteristics": [
+      "Midnight canvas with tonal panels.",
+      "Mint for the caller and blue for the assistant.",
+      "Text status paired with a compact waveform.",
+      "A persistent call action in the bottom safe area."
+    ],
+    "dos": [
+      "Do pair channel colors and waveform activity with text status.",
+      "Do keep the primary call action available while the transcript scrolls.",
+      "Do honor Reduce Motion for the waveforms and live transcript scrolling."
+    ]
+  }
+}
